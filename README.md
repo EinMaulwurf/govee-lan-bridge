@@ -56,11 +56,13 @@ segments 1–10 are one run and 11–20 the other, each numbered from the contro
 
 ### Home Assistant OS
 
-Copy the [`govee_lan_bridge`](govee_lan_bridge) folder into the HAOS local apps share
+[![Add the Govee LAN Bridge repository to Home Assistant](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2FEinMaulwurf%2Fgovee-lan-bridge)
+
+After adding the repository, select **Govee LAN Bridge** in the App Store and choose **Install**.
+
+For a local installation, copy the [`govee_lan_bridge`](govee_lan_bridge) folder into the HAOS local apps share
 (`local_apps`, or `addons` on older versions). In **Settings → Apps → Install app**, use the
-menu to check for updates, then install **Govee LAN Bridge** under **Local apps**. Supervisor
-builds the image on HAOS. You can also add this repository URL in the app store once the branch
-containing `repository.yaml` is available on GitHub.
+menu to check for updates, then install **Govee LAN Bridge** under **Local apps**.
 
 To update a local installation, copy the new version of the app folder over the existing one,
 check for updates in the app store, and select **Update**. The app keeps its settings and
