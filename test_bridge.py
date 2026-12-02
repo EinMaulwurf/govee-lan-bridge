@@ -172,6 +172,30 @@ s.lamp.cmds.clear()
 cmd(s, "lamp", {"state": "OFF"})
 check("H6088 whole lamp off = one standard turn command", s.lamp.cmds == [("turn", {"value": 0})], s.lamp.cmds)
 
+# H60B2 RGB frame format verified on hardware by govee2mqtt-segment-control.
+tree = B.make_device({"sku": "H60B2", "ip": "192.0.2.1", "key": "tree"}, FakeMQTT())
+tree.lamp = FakeLamp()
+tree.discover()
+configs = {p["name"]: p for _, p in tree.mqtt.pub}
+check("H60B2 discovers a whole lamp and three RGB heads",
+      set(configs) == {"Lamp", "Head 1", "Head 2", "Head 3"}
+      and configs["Head 2"]["supported_color_modes"] == ["rgb"]
+      and configs["Lamp"]["supported_color_modes"] == ["rgb", "color_temp"])
+tree.whole["state"] = "ON"
+sent = cmd(tree, "segment_2", {"state": "ON", "color": {"r": 255, "g": 64, "b": 0}, "brightness": 128})
+check("H60B2 head 2 uses one scaled RGB frame with the head's mask",
+      sent == ["33 05 15 01 80 20 00 00 00 00 00 00 02 00 00 00 00 00 00 80"], sent)
+sent = cmd(tree, "segment_2", {"state": "OFF"})
+check("H60B2 head 2 off sends black only to that head",
+      sent == ["33 05 15 01 00 00 00 00 00 00 00 00 02 00 00 00 00 00 00 20"], sent)
+sent = cmd(tree, "segment_2", {"state": "ON"})
+check("H60B2 head 2 restores its colour and brightness", sent[0].startswith("33 05 15 01 80 20 00"), sent)
+cmd(tree, "lamp", {"state": "ON", "color_temp": 3000})
+check("H60B2 keeps native whole-lamp Kelvin and an RGB equivalent for each head",
+      tree.lamp.cmds[-1] == ("colorwc", {"color": {"r": 0, "g": 0, "b": 0}, "colorTemInKelvin": 3000})
+      and all(seg["color_mode"] == "rgb" and tuple(seg["color"].values()) == B.kelvin_to_rgb(3000)
+              for seg in tree.segs))
+
 w = dev_of(B.SegmentDevice, segments=15)
 check("H61E0: 16 entities, 2-byte mask", len(w.entities()) == 16 and w.width == 2 and w.all == 0x7FFF)
 sent = cmd(w, "segment_12", {"state": "ON", "color": {"r": 255, "g": 0, "b": 255}})

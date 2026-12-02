@@ -1,0 +1,26 @@
+name: Govee LAN Bridge
+description: Local per-section and per-segment control for Govee lights via MQTT
+version: "2.1.0"
+slug: govee_lan_bridge
+url: https://github.com/EinMaulwurf/govee-lan-bridge
+arch:
+  - aarch64
+  - amd64
+startup: application
+services:
+  - mqtt:want
+map:
+  - type: addon_config
+    read_only: false
+options:
+  mqtt_host: ""
+  mqtt_port: 1883
+  mqtt_username: ""
+  mqtt_password: ""
+  govee2mqtt_url: ""
+schema:
+  mqtt_host: str
+  mqtt_port: port
+  mqtt_username: str
+  mqtt_password: 'password?'
+  govee2mqtt_url: str

@@ -16,6 +16,7 @@ so new lights show up on their own, and the bridge can keep running from that fi
 | Model | Profile | Entities |
 |---|---|---|
 | **H60B0** Uplighter Floor Lamp | `sections` | whole lamp; Ripple, Side, Lower sections; 8 Side segments; flow rate |
+| **H60B2** Tree Floor Lamp | `tree` | whole lamp; 3 heads with individual power, brightness, and RGB |
 | **H6088** RGBIC Cube Wall Sconces | `segments` (6) | whole lamp; one light per cube |
 | **H61E0** LED Strip Light M1 | `segments` (15) | whole lamp; one light per segment |
 | **H612D** 49.2 ft RGBICW LED Strip Light | `segments` (20) | whole lamp; one light per segment |
@@ -50,9 +51,36 @@ segments 1–10 are one run and 11–20 the other, each numbered from the contro
 - An MQTT broker with Home Assistant's MQTT integration (discovery prefix `homeassistant`)
 - [govee2mqtt](https://github.com/wez/govee2mqtt) on the same LAN for automatic discovery (optional: lights
   can also be listed by hand in `devices.toml`)
-- Docker with host networking on the same LAN as the lights
+- Home Assistant OS (amd64 or arm64), or Docker with host networking on the same LAN as the lights
 
 ## Run
+
+### Home Assistant OS
+
+Copy the [`govee_lan_bridge`](govee_lan_bridge) folder into the HAOS local apps share
+(`local_apps`, or `addons` on older versions). In **Settings → Apps → Install app**, use the
+menu to check for updates, then install **Govee LAN Bridge** under **Local apps**. Supervisor
+builds the image on HAOS. You can also add this repository URL in the app store once the branch
+containing `repository.yaml` is available on GitHub.
+
+Open the app's **Configuration** tab. Leave `mqtt_host` blank to use the Mosquitto broker
+registered with Supervisor. For a separate broker, enter its host, port and credentials. Use the
+same broker in Home Assistant's MQTT integration.
+
+Set `govee2mqtt_url` to the root of your govee2mqtt web UI, for example
+`http://192.0.2.10:8056`. Use a URL the bridge can reach directly that serves `/api/devices`.
+Save, start the app, and check its log for the detected lamps and `ready`.
+
+For manual setup, leave `govee2mqtt_url` blank and create `devices.toml` in the
+app's public configuration folder (`app_configs/local_govee_lan_bridge` for a local
+install, or the matching repository-prefixed folder for an app-store install). The share may
+be called `addon_configs`. Restart the app after editing. If you're migrating from Docker,
+copy over your existing `devices.toml` to preserve your entity keys and stop the old bridge
+before starting the app. If that file already lists an H60B2 as unsupported, set its
+`enabled` to `true` and remove any experimental `family` and `segments` overrides.
+
+### Docker
+
 Prebuilt images (amd64 and arm64) are on Docker Hub as
 [`swilli23/govee-lan-bridge`](https://hub.docker.com/r/swilli23/govee-lan-bridge); no build needed.
 Use the `2` tag to get v2 updates without future breaking changes.
@@ -129,6 +157,9 @@ enabled = true
 - **H60B0.** Two sections can be on at once: turning on a third switches off the one that's been on
   longest. Side segments are diffuse, so a side segment's "off" is minimum brightness. Turning the last lit
   segment off switches the Side section off.
+- **H60B2.** Each head uses an RGB frame. The bridge dims a head by scaling its RGB channels and
+  turns it off by sending black. Whole-lamp white temperature uses the standard LAN command.
+  Head numbering follows the lamp's LAN segment order.
 - **Safety:** colour temperatures are clamped to 2700–6500 K, and the H60B0's down light never receives
   colour bytes. Either mistake can black out the lamp until a valid setting is sent.
 - **State is "last set".** The lights can't report segment or section state over LAN, so changes made in
@@ -171,6 +202,9 @@ LAN `ptReal` message to UDP port 4003. Several frames can go in one message's `c
 
 H60B0 commands were derived from the Govee Home app's Bluetooth traffic; all commands were verified on real
 hardware over LAN.
+
+The H60B2 head profile uses the two-byte segment mask and RGB brightness scaling documented by
+[govee2mqtt-segment-control](https://github.com/alexluckett/govee2mqtt-segment-control/blob/main/docs/SEGMENT_CONTROL.md).
 
 ## Tests
 ```
