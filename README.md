@@ -9,8 +9,8 @@ no API key, no internet connection.
 
 Govee's documented LAN API only controls a light as a whole. This bridge sends the lights' own segment
 and section commands over LAN (`ptReal`) and exposes them to Home Assistant through MQTT discovery. It
-finds your lights through [govee2mqtt](https://github.com/wez/govee2mqtt) and keeps a config file of them,
-so new lights show up on their own, and the bridge can keep running from that file without govee2mqtt.
+discovers lights directly over Govee's LAN protocol or through [govee2mqtt](https://github.com/wez/govee2mqtt).
+It saves their addresses in `devices.toml` and keeps using that inventory between scans.
 
 ## Supported lights
 | Model | Profile | Entities |
@@ -25,9 +25,10 @@ Other lights using the same command families can be added in the config file wit
 (see [Adding a light](#adding-a-light)).
 
 Each light gets a whole-lamp light (`light.<key>_lamp`), so you can disable govee2mqtt's entity for it
-and use the bridge alone. The key comes from govee2mqtt: the Govee app room plus the device name if a room
-is set (e.g. `living_room_h6088_1a2b`), otherwise the device name (`h6088_1a2b`). The room also becomes the
-device's suggested area in Home Assistant. Rename entities in Home Assistant as you like.
+and use the bridge alone. Native discovery uses the model and the last four digits of the device ID
+(e.g. `h6088_1a2b`). With govee2mqtt discovery, the key comes from the device name and room when
+available. The room also becomes the device's suggested area in Home Assistant. Rename entities
+in Home Assistant as you like.
 
 ### Segment numbering
 On the H61E0 strip, segment 1 is the end nearest the power/data input and the numbers
@@ -49,8 +50,6 @@ segments 1–10 are one run and 11–20 the other, each numbered from the contro
 ## Requirements
 - Lights with **LAN Control** enabled in the Govee Home app
 - An MQTT broker with Home Assistant's MQTT integration (discovery prefix `homeassistant`)
-- [govee2mqtt](https://github.com/wez/govee2mqtt) on the same LAN for automatic discovery (optional: lights
-  can also be listed by hand in `devices.toml`)
 - Home Assistant OS (amd64 or arm64), or Docker with host networking on the same LAN as the lights
 
 ## Run
@@ -67,11 +66,12 @@ Open the app's **Configuration** tab. Leave `mqtt_host` blank to use the Mosquit
 registered with Supervisor. For a separate broker, enter its host, port and credentials. Use the
 same broker in Home Assistant's MQTT integration.
 
-Set `govee2mqtt_url` to the root of your govee2mqtt web UI, for example
-`http://192.0.2.10:8056`. Use a URL the bridge can reach directly that serves `/api/devices`.
-Save, start the app, and check its log for the detected lamps and `ready`.
+For native discovery, keep `lan_discovery` on and `govee2mqtt_url` blank. Stop other apps or
+integrations listening on UDP port 4002 on HAOS, including govee2mqtt when its LAN discovery is active.
+Start the bridge and check its log for the detected lamps and `ready`. To keep using govee2mqtt
+for discovery, set `govee2mqtt_url` to the root of its web UI, such as `http://192.0.2.10:8056`.
 
-For manual setup, leave `govee2mqtt_url` blank and create `devices.toml` in the
+For manual setup, turn off `lan_discovery`, leave `govee2mqtt_url` blank, and create `devices.toml` in the
 app's public configuration folder (`app_configs/local_govee_lan_bridge` for a local
 install, or the matching repository-prefixed folder for an app-store install). The share may
 be called `addon_configs`. Restart the app after editing. If you're migrating from Docker,
@@ -103,16 +103,17 @@ services:
 | `MQTT_HOST` / `MQTT_PORT` | `127.0.0.1` / `1883` | Broker |
 | `MQTT_USER` / `MQTT_PASS` | *(none)* | Broker credentials, if required |
 | `MQTT_PASS_FILE` | *(none)* | File holding the password instead of `MQTT_PASS` (e.g. `/run/secrets/mqtt_pass`) |
-| `GOVEE2MQTT_URL` | `http://127.0.0.1:8056` | govee2mqtt web UI (device list at `/api/devices`) |
+| `GOVEE2MQTT_URL` | `http://127.0.0.1:8056` | govee2mqtt web UI (device list at `/api/devices`). Set to an empty string for native or manual discovery |
+| `LAN_DISCOVERY` | `0` | Set to `1` and clear `GOVEE2MQTT_URL` to scan over Govee LAN |
 | `CONFIG_PATH` | `/config/devices.toml` | Config file |
-| `DISCOVERY_INTERVAL` | `600` | Seconds between govee2mqtt refreshes |
+| `DISCOVERY_INTERVAL` | `600` | Seconds between discovery refreshes |
 | `DISCOVERY_PREFIX` | `homeassistant` | MQTT discovery prefix |
 | `BATCH_WINDOW` | `0.15` | Seconds within which commands are merged into one change |
 | `MAX_FRAMES_PER_PACKET` | `12` | Commands per LAN packet before splitting |
 
 ## devices.toml
-Nothing to set up: the bridge creates this file on first start and maintains it. Every light govee2mqtt
-reports is added, and IP addresses are kept current. Your edits and comments are preserved. (The bridge
+The bridge creates this file when it discovers lights and keeps their IP addresses current.
+Your edits and comments are preserved. (The bridge
 starts as root only to make the config folder writable, then runs as an unprivileged user.)
 
 ```toml
@@ -129,7 +130,7 @@ enabled = true
   rename the entities in Home Assistant.
 - Lights without a profile are recorded with `enabled = false`.
 - Several lights of the same model are independent: each has its own entities, state and command queue.
-- If govee2mqtt is unreachable, the bridge runs from this file.
+- If discovery finds no lights, the bridge runs from this file.
 
 ### Adding a light
 For a light the bridge doesn't know yet, add `family` (and `segments`) to its entry and enable it:

@@ -8,10 +8,14 @@ connected to the same broker as the bridge.
 - Leave `mqtt_host` empty to use the Mosquitto broker registered with Supervisor.
 - For a separate plain MQTT broker, enter `mqtt_host`, `mqtt_port`, and any required
   `mqtt_username` and `mqtt_password`.
-- Set `govee2mqtt_url` to the govee2mqtt web UI's base URL, such as `http://192.0.2.10:8056`.
-  The bridge reads the device list from `/api/devices` and records it in `devices.toml`.
+- Keep `lan_discovery` on and `govee2mqtt_url` empty to discover lights directly over LAN.
+  Stop anything else listening on UDP port 4002 on HAOS, including govee2mqtt when its LAN
+  discovery is active. The bridge records discovered lights in `devices.toml`.
+- To use an existing govee2mqtt instance for discovery, set `govee2mqtt_url` to its web UI's
+  base URL, such as `http://192.0.2.10:8056`. This selects its device list as the discovery source.
 
-You can leave `govee2mqtt_url` empty and create or import `devices.toml` in this app's
+For manual configuration, turn off `lan_discovery`, leave `govee2mqtt_url` empty, and create
+or import `devices.toml` in this app's
 public configuration folder. Samba or SSH can get you to `app_configs`
 (`addon_configs` on older versions). The subfolder is named after the installed app ID,
 such as `local_govee_lan_bridge`. For example:

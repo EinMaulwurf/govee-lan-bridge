@@ -1,6 +1,6 @@
 """Govee LAN bridge: per-section and per-segment control of Govee lights from Home Assistant, LAN only.
 
-Lights are discovered from govee2mqtt's HTTP API (`/api/devices`) and recorded in a config file
+Lights are discovered over Govee's LAN protocol or from govee2mqtt and recorded in a config file
 (`devices.toml`) that the bridge keeps up to date. Each light with a known profile gets Home Assistant
 entities through MQTT discovery; commands go to the light as Govee LAN `ptReal` frames (UDP 4003).
 Standard library only, so nothing is downloaded at runtime.
@@ -16,6 +16,7 @@ The lights cannot report per-section or per-segment state over LAN, so state is 
 """
 
 import base64
+import ipaddress
 import json
 import math
 import os
@@ -36,12 +37,16 @@ if not MQTT_PASS and os.environ.get("MQTT_PASS_FILE"):            # e.g. a Docke
         MQTT_PASS = f.read().strip() or None
 DISCOVERY = os.environ.get("DISCOVERY_PREFIX", "homeassistant")
 GOVEE2MQTT_URL = os.environ.get("GOVEE2MQTT_URL", "http://127.0.0.1:8056").rstrip("/")
+LAN_DISCOVERY = os.environ.get("LAN_DISCOVERY") == "1"
 CONFIG_PATH = os.environ.get("CONFIG_PATH", "/config/devices.toml")
-REFRESH = int(os.environ.get("DISCOVERY_INTERVAL", "600"))      # seconds between govee2mqtt refreshes
+REFRESH = int(os.environ.get("DISCOVERY_INTERVAL", "600"))
 
 ROOT = "govee_lan"
 STATUS = f"{ROOT}/status"
 LAMP_PORT = 4003
+SCAN_GROUP = "239.255.255.250"
+SCAN_PORT = 4001
+SCAN_REPLY_PORT = 4002
 MIN_K, MAX_K = 2700, 6500          # outside this range the H60B0 blacks out; safe for all profiles
 MIN_GAP = 0.15                     # seconds a light is busy per command; packets arriving sooner can be dropped
 MAX_FRAMES = int(os.environ.get("MAX_FRAMES_PER_PACKET", "12"))  # lights drop packets of ~24 frames
@@ -289,14 +294,58 @@ class MQTT:
                 pass
 
 
-# ---------------------------------------------------------------- inventory (govee2mqtt + devices.toml)
+# ---------------------------------------------------------------- discovery and inventory
+
+def scan_reply(packet, source_ip):
+    """Translate a Govee scan response into an inventory entry."""
+    try:
+        message = json.loads(packet)["msg"]
+        if message["cmd"] != "scan":
+            return None
+        data = message["data"]
+        did = data["device"].upper()
+        sku = data["sku"].upper()
+        if not re.fullmatch(r"(?:[0-9A-F]{2}:){7}[0-9A-F]{2}", did) or not re.fullmatch(r"[A-Z][A-Z0-9]{4}", sku):
+            return None
+        ip = ipaddress.IPv4Address(data.get("ip") or source_ip)
+        if ip.is_unspecified:
+            ip = ipaddress.IPv4Address(source_ip)
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return None
+    return {"id": did, "sku": sku, "ip": str(ip), "name": f"{sku}_{did[-5:].replace(':', '')}"}
+
+
+def discover_lan(timeout=3):
+    """Multicast a scan and collect the replies sent to the well-known response port."""
+    found = {}
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as receiver:
+        try:
+            receiver.bind(("", SCAN_REPLY_PORT))
+        except OSError as exc:
+            raise OSError(f"could not listen on UDP {SCAN_REPLY_PORT}: {exc}") from exc
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sender:
+            membership = socket.inet_aton(SCAN_GROUP) + socket.inet_aton("0.0.0.0")
+            sender.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, membership)
+            sender.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_LOOP, 0)
+            scan = b'{"msg":{"cmd":"scan","data":{"account_topic":"reserve"}}}'
+            sender.sendto(scan, (SCAN_GROUP, SCAN_PORT))
+            deadline = time.monotonic() + timeout
+            while (remaining := deadline - time.monotonic()) > 0:
+                receiver.settimeout(remaining)
+                try:
+                    packet, (ip, _) = receiver.recvfrom(8192)
+                except TimeoutError:
+                    break
+                if entry := scan_reply(packet, ip):
+                    found[entry["id"]] = entry
+    return list(found.values())
 
 CONFIG_HEADER = """# govee-lan-bridge devices
 #
-# Maintained by the bridge: every light govee2mqtt reports is added here automatically and IP addresses
+# Maintained by the bridge: discovered lights are added here automatically and IP addresses
 # are kept up to date. Your edits are kept: change `key` (entity ID prefix) or `name`, set `enabled`, or
 # describe a model the bridge doesn't know yet with `family` and, for the segments family, `segments`.
-# If govee2mqtt's API is unavailable, the bridge runs from this file.
+# The bridge keeps using this file when discovery finds no lights.
 """
 
 
@@ -319,45 +368,57 @@ def toml_block(entry, note=""):
 
 
 class Inventory:
-    """Merges govee2mqtt's device list into devices.toml and returns the lights to bridge."""
+    """Merges discovery results into devices.toml and returns the lights to bridge."""
 
-    def __init__(self, path=CONFIG_PATH, url=GOVEE2MQTT_URL):
-        self.path, self.url = path, url
+    def __init__(self, path=CONFIG_PATH, url=GOVEE2MQTT_URL, lan_discovery=LAN_DISCOVERY):
+        self.path, self.url, self.lan_discovery = path, url, lan_discovery
 
-    def load(self):
-        try:
-            with open(self.path, "rb") as f:
-                return tomllib.load(f).get("device", [])
-        except FileNotFoundError:
-            return []
+    @property
+    def discovery_source(self):
+        if self.url:
+            return "govee2mqtt"
+        return "LAN discovery" if self.lan_discovery else "Manual configuration"
 
     def fetch(self):
-        if not self.url:
-            return []
-        with urllib.request.urlopen(f"{self.url}/api/devices", timeout=10) as r:
-            return json.load(r)
+        if self.url:
+            with urllib.request.urlopen(f"{self.url}/api/devices", timeout=10) as r:
+                return json.load(r)
+        return discover_lan() if self.lan_discovery else []
 
     def sync(self, discovered=None):
-        """Update the config file from govee2mqtt (if reachable) and return the entries."""
-        entries = self.load()
+        """Update the config file from discovery and return the entries."""
         if discovered is None:
             try:
                 discovered = self.fetch()
             except Exception as e:
-                log(f"govee2mqtt API unavailable ({e!r}); using {self.path}")
+                log(f"{self.discovery_source} unavailable ({e!r}); using {self.path}")
                 discovered = []
-        text = open(self.path, encoding="utf8").read() if os.path.exists(self.path) else CONFIG_HEADER
-        changed = False
-        by_id = {e.get("id"): e for e in entries if e.get("id")}
+        try:
+            with open(self.path, encoding="utf8") as file:
+                original = file.read()
+        except FileNotFoundError:
+            original = CONFIG_HEADER
+        text = original
+        entries = tomllib.loads(text).get("device", [])
+        by_id = {e["id"].upper(): i for i, e in enumerate(entries) if e.get("id")}
         for d in discovered:
             did, sku, ip = d.get("id"), (d.get("sku") or "").upper(), d.get("ip")
             if not did:
                 continue
-            if did in by_id:
-                e = by_id[did]
-                if ip and e.get("ip") != ip:              # keep the recorded IP current
-                    text = self.replace_ip(text, did, ip)
-                    e["ip"], changed = ip, True
+            if did.upper() in by_id:
+                i = by_id[did.upper()]
+                if ip and entries[i].get("ip") != ip:
+                    text = self.update_field(text, i, "ip", ip)
+                    entries[i]["ip"] = ip
+                continue
+            # A matching manually configured lamp can keep its existing key and name.
+            matches = [i for i, e in enumerate(entries) if ip and not e.get("id")
+                       and e.get("ip") == ip and (e.get("sku") or "").upper() == sku]
+            if len(matches) == 1:
+                i = matches[0]
+                text = self.update_field(text, i, "id", did)
+                entries[i]["id"] = did
+                by_id[did.upper()] = i
                 continue
             entry = {"id": did, "sku": sku, "ip": ip, "name": d.get("name") or sku, "room": d.get("room") or ""}
             if sku in PROFILES:
@@ -368,17 +429,16 @@ class Inventory:
                 note = "no built-in profile: add family/segments and set enabled = true to bridge it"
             entry["key"] = self.unique_key(entry, entries)
             text += toml_block(entry, note)
+            by_id[did.upper()] = len(entries)
             entries.append(entry)
-            by_id[did] = entry
-            changed = True
             log(f"discovered {sku} {did} at {ip} -> {'bridged' if entry['enabled'] else 'recorded (no profile)'}")
-        if changed:
+        if text != original:
             self.write(text)
         return entries
 
     @staticmethod
     def unique_key(entry, entries):
-        """Entity ID prefix: the Govee room plus the device name if a room is set, else the device name;
+        """Entity ID prefix: the room plus the device name if a room is set, else the device name;
         suffixed if another light already uses it."""
         base = slug(f"{entry['room']} {entry['name']}" if entry.get("room") else entry["name"])
         taken = {e.get("key") for e in entries}
@@ -388,14 +448,14 @@ class Inventory:
         return key
 
     @staticmethod
-    def replace_ip(text, did, ip):
-        blocks = re.split(r"(?m)^(?=\[\[device\]\])", text)
-        for i, block in enumerate(blocks):
-            if re.search(rf'(?m)^id\s*=\s*"{re.escape(did)}"', block):
-                if re.search(r"(?m)^ip\s*=", block):
-                    blocks[i] = re.sub(r'(?m)^ip\s*=.*$', f"ip = {json.dumps(ip)}", block)
-                else:
-                    blocks[i] = block.replace("[[device]]\n", f"[[device]]\nip = {json.dumps(ip)}\n", 1)
+    def update_field(text, index, field, value):
+        header = r"""(^[ \t]*\[\[[ \t]*(?:device|"device"|'device')[ \t]*\]\][^\n]*)"""
+        blocks = re.split(header, text, flags=re.MULTILINE)
+        i = 2 * index + 2
+        assignment = rf"""(?m)^([ \t]*(?:{field}|"{field}"|'{field}')[ \t]*=[ \t]*)(?:"[^"\n]*"|'[^'\n]*')"""
+        blocks[i], replaced = re.subn(assignment, lambda m: m[1] + toml_value(value), blocks[i], count=1)
+        if not replaced:
+            blocks[i] = f"\n{field} = {toml_value(value)}" + blocks[i] + ("\n" if not blocks[i] else "")
         return "".join(blocks)
 
     def write(self, text):
@@ -902,7 +962,7 @@ class Bridge:
         self.dlock = threading.Lock()
 
     def load_devices(self, discovered=None):
-        """(Re)build the device list from govee2mqtt + devices.toml; keeps existing instances."""
+        """(Re)build the device list from discovery and devices.toml, keeping existing instances."""
         entries = self.inventory.sync(discovered)
         added = []
         with self.dlock:

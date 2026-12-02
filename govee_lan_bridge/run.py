@@ -39,6 +39,7 @@ def main():
         "MQTT_PORT": str(broker["port"]),
         "MQTT_USER": broker.get("username") or "",
         "MQTT_PASS": broker.get("password") or "",
+        "LAN_DISCOVERY": "1" if options.get("lan_discovery", True) else "0",
         "GOVEE2MQTT_URL": options["govee2mqtt_url"],
     })
     os.execv(sys.executable, [sys.executable, "-u", "/app/bridge.py"])

@@ -5,6 +5,7 @@ import itertools
 import json
 import os
 import tempfile
+from unittest.mock import MagicMock, patch
 
 import bridge as B
 
@@ -209,7 +210,8 @@ sent = cmd(x, "segment_20", {"state": "ON", "color": {"r": 0, "g": 255, "b": 0}}
 check("H612D segment 20 uses the third mask byte", any(f.startswith("33 05 15 01 00 ff 00 00 00 00 00 00 00 00 08") for f in sent), sent)
 
 # ---------------------------------------------------------------- inventory / devices.toml
-tmp = tempfile.mkdtemp()
+tmp_dir = tempfile.TemporaryDirectory()
+tmp = tmp_dir.name
 cfg = os.path.join(tmp, "devices.toml")
 inv = B.Inventory(path=cfg, url="http://unused")
 API = [{"sku": "H60B0", "id": "AA:01", "name": "H60B0_AB12", "ip": "192.0.2.10", "room": "Living Room"},
@@ -252,6 +254,44 @@ text3 = text2.replace('sku = "H6004"', 'sku = "H6004"\nfamily = "segments"\nsegm
 open(cfg, "w", encoding="utf8").write(text3)
 user = [B.make_device(e, FakeMQTT()) for e in inv.sync([])]
 check("a user-described model gets bridged", any(x and x.key == "h6004_0b96" and x.n == 4 for x in user))
+
+# Native LAN scan: H60B2 firmware can reply without the advertised IP field.
+tree_reply = {"msg": {"cmd": "scan", "data": {"device": "AA:BB:CC:DD:EE:FF:5c:6b", "sku": "H60B2"}}}
+uplight_reply = {"msg": {"cmd": "scan", "data": {"device": "AA:BB:CC:DD:EE:FF:2F:1E", "sku": "H60B0",
+                                               "ip": "192.0.2.155"}}}
+receive_socket, send_socket = MagicMock(), MagicMock()
+with patch.object(B.socket, "socket", side_effect=[receive_socket, send_socket]):
+    receiver = receive_socket.__enter__.return_value
+    sender = send_socket.__enter__.return_value
+    receiver.recvfrom.side_effect = [(b"null", ("192.0.2.1", 4001)),
+                                     (json.dumps(tree_reply).encode(), ("192.0.2.112", 4001)),
+                                     (json.dumps(uplight_reply).encode(), ("192.0.2.155", 4001)),
+                                     (json.dumps(tree_reply).encode(), ("192.0.2.112", 4001)),
+                                     TimeoutError]
+    found = B.discover_lan()
+    check("LAN scan sends multicast to 4001 and binds replies to 4002",
+          sender.sendto.call_args.args[1] == ("239.255.255.250", 4001)
+          and receiver.bind.call_args.args == (("", 4002),))
+check("LAN scan ignores malformed packets and deduplicates by ID",
+      [e["name"] for e in found] == ["H60B2_5C6B", "H60B0_2F1E"])
+check("LAN scan accepts the source IP when the device omits its IP",
+      [e["ip"] for e in found] == ["192.0.2.112", "192.0.2.155"])
+
+manual = B.Inventory(path=os.path.join(tmp, "manual.toml"), url="", lan_discovery=True)
+manual.write('[[device]] # user note\nsku = "H60B2"\nip = "192.0.2.112" # reserved\nkey = "tree"\nname = "My Tree"\n')
+with patch.object(B, "discover_lan", return_value=found):
+    entries = manual.sync()
+check("LAN discovery adopts a matching manual lamp and enables new known lamps",
+      len(entries) == 2 and entries[0]["key"] == "tree" and entries[0]["id"] == found[0]["id"]
+      and entries[0]["name"] == "My Tree" and entries[1]["enabled"])
+manual.sync([dict(found[0], ip="192.0.2.113")])
+with patch.object(B, "discover_lan", side_effect=OSError("test bind failure")):
+    entries = manual.sync()
+with open(manual.path, encoding="utf-8") as file:
+    manual_text = file.read()
+check("LAN scan failure keeps the saved lamps, and address changes preserve comments and keys",
+      len(entries) == 2 and entries[0]["key"] == "tree" and entries[0]["ip"] == "192.0.2.113"
+      and '# user note' in manual_text and 'ip = "192.0.2.113" # reserved' in manual_text)
 
 # Entity naming scheme for the H60B0 (unique IDs and discovery topics derive from the key).
 up = B.SectionDevice("living_room_uplight", "Living Room Uplight", "192.0.2.10", "H60B0", FakeMQTT())
