@@ -62,6 +62,10 @@ menu to check for updates, then install **Govee LAN Bridge** under **Local apps*
 builds the image on HAOS. You can also add this repository URL in the app store once the branch
 containing `repository.yaml` is available on GitHub.
 
+To update a local installation, copy the new version of the app folder over the existing one,
+check for updates in the app store, and select **Update**. The app keeps its settings and
+`devices.toml`.
+
 Open the app's **Configuration** tab. Leave `mqtt_host` blank to use the Mosquitto broker
 registered with Supervisor. For a separate broker, enter its host, port and credentials. Use the
 same broker in Home Assistant's MQTT integration.
@@ -70,6 +74,7 @@ For native discovery, keep `lan_discovery` on and `govee2mqtt_url` blank. Stop o
 integrations listening on UDP port 4002 on HAOS, including govee2mqtt when its LAN discovery is active.
 Start the bridge and check its log for the detected lamps and `ready`. To keep using govee2mqtt
 for discovery, set `govee2mqtt_url` to the root of its web UI, such as `http://192.0.2.10:8056`.
+Select **Open Web UI** on the app page to view the inventory, or turn on **Show in sidebar**.
 
 For manual setup, turn off `lan_discovery`, leave `govee2mqtt_url` blank, and create `devices.toml` in the
 app's public configuration folder (`app_configs/local_govee_lan_bridge` for a local

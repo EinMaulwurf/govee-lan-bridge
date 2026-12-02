@@ -8,6 +8,7 @@ import tempfile
 from unittest.mock import MagicMock, patch
 
 import bridge as B
+from govee_lan_bridge import web
 
 fails = 0
 
@@ -292,6 +293,19 @@ with open(manual.path, encoding="utf-8") as file:
 check("LAN scan failure keeps the saved lamps, and address changes preserve comments and keys",
       len(entries) == 2 and entries[0]["key"] == "tree" and entries[0]["ip"] == "192.0.2.113"
       and '# user note' in manual_text and 'ip = "192.0.2.113" # reserved' in manual_text)
+
+inventory_bridge = B.Bridge(B.Inventory(path=os.path.join(tmp, "web.toml"), url="", lan_discovery=True))
+check("web inventory has an empty state and a relative refresh link",
+      "No lights found yet." in web.render_devices(inventory_bridge)
+      and 'href="./"' in web.render_devices(inventory_bridge))
+inventory_bridge.load_devices([dict(found[0], name="<Tree & Light>"), API[-1]])
+page = web.render_devices(inventory_bridge)
+check("web inventory escapes device names and shows supported and unsupported devices",
+      "&lt;Tree &amp; Light&gt;" in page and "<Tree & Light>" not in page
+      and "192.0.2.112" in page and "Enabled" in page and "Unsupported model" in page)
+check("web server only accepts requests from Supervisor",
+      web.IngressServer.verify_request(None, None, ("172.30.32.2", 1234))
+      and not web.IngressServer.verify_request(None, None, ("192.0.2.1", 1234)))
 
 # Entity naming scheme for the H60B0 (unique IDs and discovery topics derive from the key).
 up = B.SectionDevice("living_room_uplight", "Living Room Uplight", "192.0.2.10", "H60B0", FakeMQTT())

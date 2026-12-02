@@ -39,3 +39,9 @@ experimental `family` or `segments` overrides to use the built-in profile.
 The H60B0 publishes its Ripple, Side and Lower sections, eight Side segments and
 ripple flow rate. The H60B2 publishes three RGB heads with on/off and brightness.
 Both have a whole-lamp light. Segment state reflects commands sent by the bridge.
+
+## Device list
+
+Select **Open Web UI** on the app page or enable **Show in sidebar**. The page shows the current
+inventory, including the model, IP address, and whether the lamp is enabled in the bridge.
+The bridge scans at startup and then every ten minutes. **Refresh** reloads the device list.

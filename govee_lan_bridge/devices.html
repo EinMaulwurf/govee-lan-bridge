@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Govee LAN Bridge</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      font: 16px system-ui, sans-serif;
+      background: Canvas;
+      color: CanvasText;
+      --border: color-mix(in srgb, CanvasText 18%, Canvas);
+      --secondary: color-mix(in srgb, CanvasText 70%, Canvas);
+      --enabled: #21744b;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root { --enabled: #8dd6ac; }
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    main { max-width: 58rem; margin: auto; padding: clamp(1rem, 5vw, 3rem); }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: end;
+      gap: .75rem 1.5rem;
+      margin-bottom: 1.5rem;
+    }
+    h1 { font-size: clamp(1.6rem, 4vw, 2.25rem); letter-spacing: -.03em; margin: 0; }
+    p { margin: .4rem 0 0; }
+    .summary, .muted, .empty { color: var(--secondary); }
+    .refresh {
+      color: inherit;
+      text-decoration: none;
+      border: 1px solid var(--border);
+      border-radius: .5rem;
+      padding: .5rem .85rem;
+    }
+    .refresh:hover { background: color-mix(in srgb, CanvasText 8%, Canvas); }
+    .devices { overflow-x: auto; border: 1px solid var(--border); border-radius: .75rem; }
+    table { width: 100%; text-align: left; border-collapse: collapse; }
+    th, td { padding: .8rem 1rem; border-bottom: 1px solid var(--border); }
+    thead { background: color-mix(in srgb, CanvasText 5%, Canvas); }
+    thead th { font-size: .85rem; }
+    tbody tr:last-child > * { border-bottom: 0; }
+    .address { white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .enabled { color: var(--enabled); }
+    .empty { padding: 1.5rem 1rem; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <div>
+        <h1>Govee lights</h1>
+        <p class="summary">$source · $count</p>
+      </div>
+      <a class="refresh" href="./">Refresh</a>
+    </header>
+    <div class="devices" role="region" aria-label="Govee devices" tabindex="0">
+      <table>
+        <thead>
+          <tr><th scope="col">Name</th><th scope="col">Model</th><th scope="col">IP address</th><th scope="col">Bridge</th></tr>
+        </thead>
+        <tbody>
+$rows
+        </tbody>
+      </table>
+    </div>
+  </main>
+</body>
+</html>

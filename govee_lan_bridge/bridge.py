@@ -958,6 +958,7 @@ class Bridge:
         self.inventory = inventory or Inventory()
         self.mqtt = MQTT(self.handle)
         self.devices = {}             # key -> Device
+        self.entries = ()
         self.restoring = True
         self.dlock = threading.Lock()
 
@@ -966,6 +967,7 @@ class Bridge:
         entries = self.inventory.sync(discovered)
         added = []
         with self.dlock:
+            self.entries = tuple(entries)
             for entry in entries:
                 dev = make_device(entry, self.mqtt)
                 if dev is None:
@@ -976,6 +978,10 @@ class Bridge:
                     self.devices[dev.key] = dev
                     added.append(dev)
         return added
+
+    def inventory_snapshot(self):
+        with self.dlock:
+            return self.entries
 
     def handle(self, topic, payload, retained):
         parts = topic.split("/")
