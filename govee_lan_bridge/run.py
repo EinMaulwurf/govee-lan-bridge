@@ -1,12 +1,39 @@
 """Start the bridge and its web interface in the Home Assistant app."""
 
+import http.client
 import json
 import os
+import socket
 import sys
 import urllib.request
 
 
+class SupervisorSocketConnection(http.client.HTTPConnection):
+    def __init__(self, socket_path):
+        super().__init__("localhost", timeout=10)
+        self.socket_path = socket_path
+
+    def connect(self):
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.settimeout(self.timeout)
+        self.sock.connect(self.socket_path)
+
+
 def supervisor_get(path):
+    if socket_path := os.environ.get("SUPERVISOR_SOCKET"):
+        connection = SupervisorSocketConnection(socket_path)
+        try:
+            connection.request("GET", path)
+            with connection.getresponse() as response:
+                if response.status != 200:
+                    raise OSError(f"Supervisor returned HTTP {response.status} for {path}")
+                return json.load(response)["data"]
+        except http.client.HTTPException as exc:
+            raise OSError(f"Supervisor socket request failed for {path}") from exc
+        finally:
+            connection.close()
+
+    # Older Supervisor versions only provide the app token.
     request = urllib.request.Request(
         f"http://supervisor{path}",
         headers={"Authorization": f"Bearer {os.environ['SUPERVISOR_TOKEN']}"},
@@ -45,13 +72,21 @@ def main():
     from bridge import Bridge, drop_privileges, log
     from web import start_web_ui
 
-    drop_privileges()
-    bridge = Bridge()
+    ingress_address = None
     try:
+        # Supervisor creates its socket with root-only permissions.
         info = supervisor_get("/addons/self/info")
-        start_web_ui(bridge, info["ip_address"], int(info["ingress_port"]))
+        ingress_address = (info["ip_address"], int(info["ingress_port"]))
     except (OSError, KeyError, TypeError, ValueError) as exc:
         log(f"Web UI unavailable: {exc}")
+
+    drop_privileges()
+    bridge = Bridge()
+    if ingress_address:
+        try:
+            start_web_ui(bridge, *ingress_address)
+        except OSError as exc:
+            log(f"Web UI unavailable: {exc}")
     bridge.run()
 
 
