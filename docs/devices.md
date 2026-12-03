@@ -52,7 +52,7 @@ segments 1–10 are one run and 11–20 the other, each numbered from the contro
 
 | Entity | Controls |
 |---|---|
-| `light.<key>_lamp` | power, master brightness |
+| `light.<key>_lamp` | power, master brightness, RGB, 2700–6500 K |
 | `light.<key>_ripple` | top: on/off, brightness, RGB, 2700–6500 K |
 | `light.<key>_side` | middle ring (all 8 segments): on/off, brightness, RGB, 2700–6500 K |
 | `light.<key>_lower` | down light: on/off, brightness, 2700–6500 K |
@@ -66,7 +66,9 @@ segments 1–10 are one run and 11–20 the other, each numbered from the contro
   change. Whole-lamp colour applies to every segment. Turning a segment off sets it to black. Turning
   off the last segment switches the lamp off. Turning a segment on powers up the lamp with the saved pattern.
 - **H60B0.** Two sections can be on at once. Turning on a third switches off the one that's been on
-  longest. Side segments are diffuse, so a side segment's "off" is minimum brightness. Turning the last lit
+  longest. The Lamp entity sets RGB on active Ripple and Side sections and white temperature on any active
+  section. If no active section supports the requested setting, the Lamp turns on Ripple by default.
+  Side segments are diffuse, so a side segment's "off" is minimum brightness. Turning the last lit
   segment off switches the Side section off.
 - **H60B2.** Each head uses an RGB frame. The bridge dims a head by scaling its RGB channels and
   turns it off by sending black. Whole-lamp white temperature uses the standard LAN command.

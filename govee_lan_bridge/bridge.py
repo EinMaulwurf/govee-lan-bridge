@@ -745,7 +745,7 @@ class SectionDevice(Device):
 
     def __init__(self, key, name, ip, sku, mqtt, room=""):
         super().__init__(key, name, ip, sku, mqtt, room)
-        self.power = {"state": "ON", "brightness": 255}
+        self.power = {"state": "ON", "brightness": 255, "color_mode": "color_temp", "color_temp": 4000}
         self.state = {
             "ripple": {"state": "OFF", "brightness": 255, "color_mode": "color_temp", "color_temp": 4000, "color": {"r": 255, "g": 200, "b": 150}},
             "side":   {"state": "OFF", "brightness": 255, "color_mode": "color_temp", "color_temp": 4000, "color": {"r": 255, "g": 200, "b": 150}},
@@ -766,8 +766,7 @@ class SectionDevice(Device):
 
     # -- discovery / state ----------------------------------------------------
     def discover(self):
-        cfg = self.light_config("lamp", "Lamp", ["brightness"])
-        self.mqtt.publish(f"{DISCOVERY}/light/{self.key}/lamp/config", cfg, retain=True)
+        self.publish_light("lamp", "Lamp", ["rgb", "color_temp"])
         for name in SECTIONS:
             self.publish_light(name, name.capitalize(), ["color_temp"] if name == "lower" else ["rgb", "color_temp"])
         for i in range(SIDE_SEGMENTS):
@@ -781,10 +780,11 @@ class SectionDevice(Device):
 
     def publish_states(self):
         powered = self.power["state"] == "ON"
-        self.mqtt.publish(f"{self.base}/lamp/state", {"state": self.power["state"], "brightness": self.power["brightness"],
-                                                      "color_mode": "brightness"}, retain=True)
+        self.mqtt.publish(f"{self.base}/lamp/state", self.light_payload(self.power, powered), retain=True)
         for name, s in self.state.items():
-            self.mqtt.publish(f"{self.base}/{name}/state", self.light_payload(s, powered and s["state"] == "ON"), retain=True)
+            out = self.light_payload(s, powered and s["state"] == "ON")
+            out["section_on"] = s["state"] == "ON"
+            self.mqtt.publish(f"{self.base}/{name}/state", out, retain=True)
         side_on = powered and self.state["side"]["state"] == "ON"
         for i, seg in enumerate(self.segs):
             out = self.light_payload(seg, side_on and seg["on"])
@@ -799,10 +799,17 @@ class SectionDevice(Device):
         data = json.loads(payload)
         if entity == "lamp":
             self.power.update({k: data[k] for k in ("state", "brightness") if k in data})
+            # Older retained lamp state had brightness as its only colour mode.
+            if data.get("color_mode") in ("rgb", "color_temp"):
+                self.apply_colour(self.power, {k: data[k] for k in ("color", "color_temp") if k in data})
         elif entity in self.state:
+            section_on = data.pop("section_on", data.get("state") == "ON")
+            data["state"] = "ON" if section_on else "OFF"
             self.state[entity].update(data)
-            if data.get("state") == "ON" and entity not in self.on_order:
+            if section_on and entity not in self.on_order:
                 self.on_order.append(entity)
+            elif not section_on and entity in self.on_order:
+                self.on_order.remove(entity)
         elif entity.startswith("side_segment_"):
             i = int(entity.rsplit("_", 1)[1]) - 1
             if 0 <= i < SIDE_SEGMENTS:
@@ -913,6 +920,23 @@ class SectionDevice(Device):
             log(f"{self.key}: two-section limit, turned {victim} off")
         return frames
 
+    def lamp_colour_frames(self, colour, separate):
+        """Colour the active compatible sections, respecting explicit section and segment commands."""
+        compatible = ("ripple", "side") if "color" in colour else SECTIONS
+        active = [name for name in compatible if self.state[name]["state"] == "ON"]
+        targets = [name for name in active if name not in separate]
+        if not active:
+            default = next((name for name in compatible if name not in separate), None)
+            if default is not None:
+                targets.append(default)
+        if not targets:
+            return []
+        self.apply_colour(self.power, colour)
+        frames = []
+        for name in targets:
+            frames += self.section_frames(name, colour)
+        return frames
+
     def apply(self, pending):
         frames = []
         lamp = pending.get("lamp")
@@ -932,6 +956,11 @@ class SectionDevice(Device):
             frames += self.section_frames(name, pending[name], protect=protect)
         if seg_cmds:
             frames += self.apply_segments({i: c for i, c in seg_cmds.items() if 0 <= i < SIDE_SEGMENTS}, protect)
+        if lamp is not None:
+            colour = {k: lamp[k] for k in ("color", "color_temp") if k in lamp}
+            if colour:
+                separate = set(offs + ons) | ({"side"} if seg_cmds else set())
+                frames += self.lamp_colour_frames(colour, separate)
         if "flow" in pending:
             self.flow = pending["flow"]
             frames.append(f_flow(self.flow))

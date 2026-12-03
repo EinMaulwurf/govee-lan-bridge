@@ -138,6 +138,48 @@ check("H60B0 sections report off while the lamp is off", on_pub["state"] == "OFF
 sent = cmd(d, "lamp", {"state": "ON", "brightness": 128})
 check("H60B0 whole lamp on + master brightness", sent[0].startswith("33 01 01") and any(f.startswith("33 04 32") for f in sent), sent)
 
+d = dev_of(B.SectionDevice)
+d.discover()
+config = dict(d.mqtt.pub)[f"{B.DISCOVERY}/light/{d.key}/lamp/config"]
+check("H60B0 existing Lamp discovers RGB and temperature controls",
+      config["unique_id"] == "test_lamp" and config["supported_color_modes"] == ["rgb", "color_temp"]
+      and (config["min_kelvin"], config["max_kelvin"]) == (2700, 6500))
+d.restore("lamp", b'{"state":"OFF","brightness":128,"color_mode":"brightness"}')
+d.publish_states()
+lamp_topic = f"{d.base}/lamp/state"
+check("H60B0 legacy Lamp state keeps power and brightness with a valid default colour mode",
+      dict(d.mqtt.pub)[lamp_topic] == {"state": "OFF", "brightness": 128, "color_mode": "color_temp", "color_temp": 4000})
+sent = cmd(d, "lamp", {"state": "ON", "color_temp": 3000})
+check("H60B0 Lamp temperature with no active sections turns on Ripple",
+      hexf(B.f_section(1, True)) in sent and hexf(B.f_kelvin(1, 3000)) in sent, sent)
+cmd(d, "lower", {"state": "ON"})
+sent = cmd(d, "lamp", {"state": "ON", "color_temp": 9000})
+check("H60B0 Lamp temperature updates both active sections within the Kelvin range",
+      hexf(B.f_kelvin(1, 6500)) in sent and hexf(B.f_kelvin(3, 6500)) in sent
+      and dict(d.mqtt.pub)[lamp_topic]["color_temp"] == 6500, sent)
+rgb = {"r": 1, "g": 2, "b": 3}
+sent = cmd(d, "lamp", {"state": "ON", "color": rgb})
+check("H60B0 Lamp RGB leaves active Lower at its white temperature",
+      hexf(B.f_rgb(1, 1, 2, 3)) in sent and all(not f.startswith("33 05 2c 03") for f in sent)
+      and d.state["lower"]["state"] == "ON" and d.state["lower"]["color_temp"] == 6500, sent)
+cmd(d, "ripple", {"state": "OFF"})
+sent = cmd(d, "lamp", {"state": "ON", "color": rgb})
+check("H60B0 Lamp RGB turns on Ripple alongside Lower when only Lower is active",
+      hexf(B.f_section(1, True)) in sent and hexf(B.f_rgb(1, 1, 2, 3)) in sent
+      and d.state["lower"]["state"] == "ON", sent)
+cmd(d, "ripple", {"state": "OFF"})
+cmd(d, "side", {"state": "ON"})
+cmd(d, "lamp", {"state": "OFF"})
+restored = dev_of(B.SectionDevice)
+for entity in ("lamp", *B.SECTIONS):
+    restored.restore(entity, json.dumps(dict(d.mqtt.pub)[f"{d.base}/{entity}/state"]))
+check("H60B0 restores combined RGB and section selection while powered off",
+      restored.power["color_mode"] == "rgb" and restored.power["color"] == rgb
+      and restored.on_order == ["side", "lower"] and restored.power["state"] == "OFF")
+sent = cmd(restored, "lamp", {"state": "ON", "color": rgb})
+check("H60B0 Lamp RGB reaches the active Side ring after restoring",
+      hexf(B.f_rgb(2, 1, 2, 3)) in sent and restored.state["ripple"]["state"] == "OFF", sent)
+
 # ---------------------------------------------------------------- segment family (H6088 / H61E0)
 s = dev_of(B.SegmentDevice, segments=6)
 check("H6088: 7 entities (lamp + 6 cubes)", s.entities() == ["lamp"] + [f"segment_{i}" for i in range(1, 7)])

@@ -1,6 +1,6 @@
 name: Govee LAN Bridge
 description: Local per-section and per-segment control for Govee lights via MQTT
-version: "2.3.1"
+version: "2.3.2"
 slug: govee_lan_bridge
 url: https://github.com/EinMaulwurf/govee-lan-bridge
 arch:
